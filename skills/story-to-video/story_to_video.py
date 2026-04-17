@@ -324,6 +324,12 @@ def _is_doubao(base_url: str) -> bool:
     return "volces" in base_url or "doubao" in base_url
 
 
+def _use_contents_api(base_url: str) -> bool:
+    """检测是否使用 /contents/generations/tasks 格式（直接用模型名而非 endpoint）。"""
+    # 通过环境变量控制，默认为 True（使用新格式）
+    return os.environ.get("USE_CONTENTS_API", "1") == "1"
+
+
 def _doubao_extract_video(result: dict) -> str | None:
     """从豆包 API 响应中提取视频 URL。"""
     # chat completions 格式: choices[0].message.content (可能含视频 URL)
@@ -373,8 +379,18 @@ def submit_video_task(
 
     img_data_url = f"data:image/png;base64,{img_b64}"
 
-    if _is_doubao(base_url):
-        # ── 豆包格式: chat completions ──
+    # 使用 /contents/generations/tasks 格式（直接用模型名）
+    if _use_contents_api(base_url):
+        payload = {
+            "model": model,
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": img_data_url}},
+            ],
+        }
+        url = base_url.rstrip("/") + "/contents/generations/tasks"
+    elif _is_doubao(base_url):
+        # 旧格式: chat completions（需要 endpoint ID）
         payload = {
             "model": model,
             "messages": [
@@ -413,15 +429,14 @@ def submit_video_task(
         result = json.loads(raw.decode("utf-8"))
         log(f"视频API响应: {json.dumps(result, ensure_ascii=False)[:500]}")
 
-        # 尝试提取 task_id（异步模式）
+        # 尝试提取 task_id（/contents API 格式: result["id"]）
         tid = result.get("task_id") or result.get("id") or result.get("data", {}).get("task_id")
         if tid:
             return tid
 
-        # 豆包可能同步返回视频 URL — 保存为特殊标记供 poll 函数处理
+        # 旧格式: 豆包可能同步返回视频 URL
         video_url = _doubao_extract_video(result)
         if video_url:
-            # 用特殊前缀标记同步返回的视频 URL
             return f"__sync__:{video_url}"
 
         log(f"无法从响应中提取 task_id 或 video_url: {result}")
@@ -441,8 +456,15 @@ def poll_video_task_once(
     if task_id.startswith("__sync__:"):
         return ("succeeded", task_id[len("__sync__:"):])
 
-    if _is_doubao(base_url):
-        # 豆包异步模式: 通过 chat completions 查询任务状态
+    # 使用 /contents API 格式
+    if _use_contents_api(base_url):
+        url = base_url.rstrip("/") + f"/contents/generations/tasks/{task_id}"
+        req = urllib.request.Request(
+            url,
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+    elif _is_doubao(base_url):
+        # 旧格式: chat completions
         url = base_url.rstrip("/") + "/chat/completions"
         payload = {
             "model": "query",

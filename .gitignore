@@ -7,3 +7,4 @@ venv/
 *.mp4
 *.log
 .DS_Store
+*.bak
