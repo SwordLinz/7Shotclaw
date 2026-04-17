@@ -491,6 +491,18 @@ def poll_video_task_once(
     except Exception as e:
         return ("error", None)
 
+    # /contents API 格式: result["status"], result["content"]["video_url"]
+    if _use_contents_api(base_url):
+        status = (result.get("status") or "").lower()
+        if status in ("succeeded", "completed", "success", "done"):
+            video_url = result.get("content", {}).get("video_url")
+            return (status, video_url)
+        if status in ("failed", "error", "cancelled"):
+            log(f"视频任务 {task_id} 失败: {result}")
+            return (status, None)
+        return (status or "running", None)
+
+    # 旧格式
     status = (result.get("status") or result.get("data", {}).get("status", "")).lower()
     if status in ("succeeded", "completed", "success", "done"):
         video_url = (
